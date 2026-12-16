@@ -350,6 +350,36 @@ func (r *taskLLMRuntime) Complete(ctx context.Context, req llm.CompletionRequest
 	return completeTaskLLM(ctx, r.taskID, req, r.streamHooks())
 }
 
+// FailOverAfterRefusal advances the task's LLM profile chain after a provider
+// safety refusal, so a one-shot planning call (goal decomposition) can retry on
+// the next profile instead of failing the task. A refusal is a successful HTTP
+// call — empty output with finish_reason "content_filter"/"refusal" — so the
+// normal error-driven failover never observes it; this routes it through the
+// same chain machinery (mark current exhausted, emit the transition) explicitly.
+// It returns true when another profile became active.
+//
+// Scoped to goal decomposition on purpose: mid-run worker/planner refusals are
+// deliberately terminal (see server/engine.go) so a single refused turn does not
+// burn the whole chain. agent.DecomposeGoalsWithProvider is the only caller.
+func (r *taskLLMRuntime) FailOverAfterRefusal(ctx context.Context, reason string) bool {
+	hooks := r.streamHooks()
+	selection, err := hooks.current(ctx)
+	if err != nil || selection.profileID == 0 {
+		// profileID 0 = no explicit chain (binding/global path): nothing to advance.
+		return false
+	}
+	cause := fmt.Errorf("provider safety refusal (stop_reason %q)", reason)
+	transition, markErr := hooks.exhaust(selection, cause)
+	if markErr != nil {
+		log.Printf("[task-llm] task %s could not advance chain after refusal: %v", r.taskID, markErr)
+		return false
+	}
+	if transition.Advanced && !transition.Stale && hooks.transition != nil {
+		hooks.transition(selection, transition, cause)
+	}
+	return !transition.Stale && transition.NextProfileID != nil
+}
+
 func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest, hooks taskLLMStreamHooks) (llm.Message, string, llm.Usage, error) {
 	// total is the usage of the logical call: the sum of every physical attempt
 	// (same-provider retries and profile failover). Each attempt is already billed

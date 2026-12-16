@@ -54,7 +54,9 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 	defer auditTrace.Finish()
 	// Observe each model call's stop reason, so a provider refusal is reported as
 	// one (terminalText) and is not answered with an idle-turn rerun (steerHooks).
-	ctx = WithStopTracker(ctx)
+	// Reuse a tracker the caller already installed (goal decomposition reads the
+	// stop reason after the run to fail over on a refusal) rather than shadowing it.
+	ctx = withStopTrackerIfAbsent(ctx)
 	var reason harness.TerminalReason
 	rec := func(r db.Activity) {
 		if r.Kind == "text" || r.Kind == "tool_result" {

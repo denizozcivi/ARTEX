@@ -46,7 +46,15 @@ func streamUnder(t *testing.T, ctx context.Context, stop string) {
 func TestIsRefusalStop(t *testing.T) {
 	for stop, want := range map[string]bool{
 		"refusal": true, "content_filter": true,
+		// Gemini's OpenAI-compat endpoint qualifies the reason with its block
+		// category and varies spacing/case; all of these are refusals.
+		"content_filter: SAFETY": true, "content_filter:SAFETY": true,
+		"CONTENT_FILTER": true, "safety": true, "content-filter": true,
+		" content_filter ": true,
 		"end_turn": false, "tool_use": false, "max_tokens": false, "stop": false, "": false,
+		// "safety_settings"/"safety_identifier" are request-shape fields, not stop
+		// reasons, and never reach IsRefusalStop; a bare "unsafe" is not a refusal stop.
+		"unsafe": false,
 	} {
 		if got := IsRefusalStop(stop); got != want {
 			t.Errorf("IsRefusalStop(%q) = %v, want %v", stop, got, want)
