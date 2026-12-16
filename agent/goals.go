@@ -88,6 +88,24 @@ var ErrGoalDecompositionEmptyInput = errors.New("goal decomposition requires a n
 // structured tool-call contract failure (ErrGoalDecompositionContract).
 var ErrGoalDecompositionNoProvider = errors.New("goal decomposition failed: no LLM provider configured")
 
+// ErrGoalDecompositionRefused reports that the provider's safety system declined
+// the goal-decomposition request (e.g. Gemini finish_reason "content_filter:
+// SAFETY") and no fallback profile remained to try. It is distinct from
+// ErrGoalDecompositionContract (a model that answered but ignored the structured
+// tool-call contract): a refusal means the request never produced output, so the
+// remedy is a different model, not a stricter prompt.
+var ErrGoalDecompositionRefused = errors.New("goal decomposition failed: the LLM provider's safety system declined the request and no fallback profile is available (configure a non-refusing model for the planner/goals role in System → LLM)")
+
+// refusalFailoverProvider is implemented by a provider that drives a task's LLM
+// profile chain. Goal decomposition uses it to advance to the next profile when
+// the current one's provider refuses the request on safety grounds. A refusal is
+// an HTTP success with empty output, so it never reaches the error-driven
+// failover path inside the provider; routing it explicitly lets a one-shot
+// planning call recover on the next model instead of failing the whole task.
+type refusalFailoverProvider interface {
+	FailOverAfterRefusal(ctx context.Context, reason string) bool
+}
+
 // goalsStrictRetryPrompt is sent once when the initial goal decomposition run
 // finishes without persisting any non-empty goal via a structured set_goals
 // tool call (e.g. the model emitted set_goals in plain text instead).
@@ -183,56 +201,90 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 			emit(r)
 		}
 	}
-	session := newSession(agentcore.Options{
-		Provider:               prov,
-		SystemPrompt:           []string{sys},
-		DynamicBoundary:        1, // the whole static system prompt gets a cache breakpoint across the turns
-		Tools:                  tools,
-		PermissionMode:         acperm.ModeBypass,
-		DisableBackgroundTasks: true,
-		// 3 steps (extract constraints → register scope → decompose goals) each need one tool call; give enough turns so set_goals is not missed before wrap-up.
-		MaxTurns:     8,
-		NonStreaming: nonStreaming, // when this profile selects non-streaming, use Provider.Complete
-		MaxTokens:    maxTokens,    // 0 = send no cap, the server's default decides
-	})
-	defer session.Close()
+	// Install the stop tracker on this ctx (captureRunSession reuses it) so a
+	// provider refusal can be detected after the run and failed over to the next
+	// profile in the task's chain.
+	ctx = withStopTrackerIfAbsent(ctx)
 
-	finalText, _, runErr := captureRunSession(ctx, session, userMsg, captureEmit)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if runErr != nil {
-		return nil, fmt.Errorf("goal decomposition failed: %w", runErr)
-	}
-	out, err := readNewGoals(ts, beforeIDs)
-	if err != nil {
-		return nil, fmt.Errorf("goal decomposition failed to read persisted goals: %w", err)
-	}
-	if len(out) > 0 {
-		return out, nil
+	// attemptOnce runs a full decomposition (initial pass + one strict retry) on
+	// whichever profile the provider currently resolves to. It returns the
+	// decomposed goals, a terminal error, or refused=true when the provider's
+	// safety system declined the request and the caller may try the next profile.
+	attemptOnce := func() (specs []GoalSpec, err error, refused bool) {
+		session := newSession(agentcore.Options{
+			Provider:               prov,
+			SystemPrompt:           []string{sys},
+			DynamicBoundary:        1, // the whole static system prompt gets a cache breakpoint across the turns
+			Tools:                  tools,
+			PermissionMode:         acperm.ModeBypass,
+			DisableBackgroundTasks: true,
+			// 3 steps (extract constraints → register scope → decompose goals) each need one tool call; give enough turns so set_goals is not missed before wrap-up.
+			MaxTurns:     8,
+			NonStreaming: nonStreaming, // when this profile selects non-streaming, use Provider.Complete
+			MaxTokens:    maxTokens,    // 0 = send no cap, the server's default decides
+		})
+		defer session.Close()
+
+		finalText, _, runErr := captureRunSession(ctx, session, userMsg, captureEmit)
+		if ctx.Err() != nil {
+			return nil, ctx.Err(), false
+		}
+		if runErr != nil {
+			return nil, fmt.Errorf("goal decomposition failed: %w", runErr), false
+		}
+		out, readErr := readNewGoals(ts, beforeIDs)
+		if readErr != nil {
+			return nil, fmt.Errorf("goal decomposition failed to read persisted goals: %w", readErr), false
+		}
+		if len(out) > 0 {
+			return out, nil, false
+		}
+
+		// No valid structured set_goals call succeeded on the first pass: allow
+		// exactly one strict retry before failing explicitly.
+		log.Printf("[goals] task %d: goal decomposer produced no structured set_goals tool call; retrying once with stricter instruction", taskID)
+		finalText, _, runErr = captureRunSession(ctx, session, goalsStrictRetryPrompt, captureEmit)
+		if ctx.Err() != nil {
+			return nil, ctx.Err(), false
+		}
+		if runErr != nil {
+			return nil, fmt.Errorf("goal decomposition retry failed: %w", runErr), false
+		}
+		out, readErr = readNewGoals(ts, beforeIDs)
+		if readErr != nil {
+			return nil, fmt.Errorf("goal decomposition failed to read persisted goals after retry: %w", readErr), false
+		}
+		if len(out) > 0 {
+			return out, nil, false
+		}
+		// Empty result with a provider safety refusal: the model never produced
+		// output, so a stricter prompt or another retry on the same model is
+		// futile — signal the caller to fail over to the next profile.
+		if IsRefusalStop(LastStopReason(ctx)) {
+			return nil, nil, true
+		}
+		if strings.TrimSpace(finalText) != "" {
+			return nil, fmt.Errorf("%w after retry (model returned plain text instead of a structured tool call)", ErrGoalDecompositionContract), false
+		}
+		return nil, fmt.Errorf("%w after retry", ErrGoalDecompositionContract), false
 	}
 
-	// No valid structured set_goals call succeeded on the first pass: allow
-	// exactly one strict retry before failing explicitly.
-	log.Printf("[goals] task %d: goal decomposer produced no structured set_goals tool call; retrying once with stricter instruction", taskID)
-	finalText, _, runErr = captureRunSession(ctx, session, goalsStrictRetryPrompt, captureEmit)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	// Bound the chain walk so a provider that keeps reporting a fallback without
+	// actually advancing cannot loop forever; each refusal marks one profile
+	// exhausted, so a healthy chain terminates well before this cap.
+	const maxRefusalFailovers = 16
+	for i := 0; ; i++ {
+		specs, err, refused := attemptOnce()
+		if !refused {
+			return specs, err
+		}
+		reason := LastStopReason(ctx)
+		fo, ok := prov.(refusalFailoverProvider)
+		if !ok || i >= maxRefusalFailovers || !fo.FailOverAfterRefusal(ctx, reason) {
+			return nil, fmt.Errorf("%w (last stop_reason %q)", ErrGoalDecompositionRefused, reason)
+		}
+		log.Printf("[goals] task %d: provider refused goal decomposition (stop_reason %q); failing over to the next profile", taskID, reason)
 	}
-	if runErr != nil {
-		return nil, fmt.Errorf("goal decomposition retry failed: %w", runErr)
-	}
-	out, err = readNewGoals(ts, beforeIDs)
-	if err != nil {
-		return nil, fmt.Errorf("goal decomposition failed to read persisted goals after retry: %w", err)
-	}
-	if len(out) > 0 {
-		return out, nil
-	}
-	if strings.TrimSpace(finalText) != "" {
-		return nil, fmt.Errorf("%w after retry (model returned plain text instead of a structured tool call)", ErrGoalDecompositionContract)
-	}
-	return nil, fmt.Errorf("%w after retry", ErrGoalDecompositionContract)
 }
 
 func existingGoalIDs(ts *db.ExplorationStore) (map[int64]struct{}, error) {
