@@ -9,6 +9,7 @@ import {
   ChevronRightIcon,
   DownloadIcon,
   EraserIcon,
+  FilterIcon,
   FilterXIcon,
   ListChecksIcon,
   Loader2Icon,
@@ -155,6 +156,7 @@ export default function TrafficPage() {
   // datetime-local uses the operator's timezone; the API always receives an explicit UTC offset.
   const since = applied.since ? new Date(applied.since).toISOString() : "";
   const until = applied.until ? new Date(applied.until).toISOString() : "";
+  const [advancedOpen, setAdvancedOpen] = React.useState(false);
   const hasAdvancedFilter =
     Boolean(applied.body || applied.path || applied.respMin || applied.respMax || applied.since || applied.until) ||
     filters.status !== "all" ||
@@ -627,7 +629,7 @@ export default function TrafficPage() {
                 </div>
               </PopoverContent>
             </Popover>
-            <div className="relative w-48">
+            <div className="relative min-w-32 flex-1 sm:w-48 sm:flex-none">
               <Input
                 placeholder="host…"
                 value={filters.input.host}
@@ -659,7 +661,7 @@ export default function TrafficPage() {
               <EraserIcon className="size-3.5" />
               {t("Purge all")}
             </Button>
-            <div className="relative max-w-sm flex-1">
+            <div className="relative min-w-0 max-w-sm flex-1 basis-full sm:basis-auto">
               <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder={t("Search everything (URL / method / type / status…)")}
@@ -725,10 +727,29 @@ export default function TrafficPage() {
             </div>
           </div>
 
+          {/* On a phone the advanced filters fold behind this toggle; a dot marks that some are set. */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="w-fit md:hidden"
+            aria-expanded={advancedOpen}
+            onClick={() => setAdvancedOpen((open) => !open)}
+          >
+            <FilterIcon className="size-3.5" />
+            {t("Advanced filters")}
+            {hasAdvancedFilter ? <span className="size-1.5 rounded-full bg-primary" /> : null}
+          </Button>
           {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet. */}
-          <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1.5">
-            <span className="pl-1 text-xs font-medium text-muted-foreground">{t("Advanced filters")}</span>
-            <div className="relative w-56">
+          <div
+            className={cn(
+              "flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1.5",
+              !advancedOpen && "max-md:hidden",
+            )}
+          >
+            <span className="pl-1 text-xs font-medium text-muted-foreground max-md:hidden">
+              {t("Advanced filters")}
+            </span>
+            <div className="relative w-full sm:w-56">
               <Input
                 placeholder={t("Response content (body keyword, ≥3 chars)")}
                 value={filters.input.body}
@@ -736,7 +757,7 @@ export default function TrafficPage() {
                 className="h-8"
               />
             </div>
-            <div className="relative w-52">
+            <div className="relative w-full sm:w-52">
               <Input
                 placeholder={t("Path (e.g. /api/user/…)")}
                 value={filters.input.path}
@@ -854,8 +875,61 @@ export default function TrafficPage() {
               </Button>
             ) : null}
           </div>
+          {/* Phones: one card per exchange in the page's own scroll; tapping opens the same detail sheet. */}
+          <ul className="flex flex-col gap-2 md:hidden">
+            {exchanges.map((e) => (
+              <li
+                key={e.id}
+                className={cn(
+                  "flex items-start gap-2 rounded-lg border bg-card p-3",
+                  selected?.id === e.id && "bg-accent",
+                )}
+              >
+                <Checkbox
+                  className="mt-0.5"
+                  aria-label={t("Select traffic {id}", { id: e.id })}
+                  checked={selectedFlows.has(e.id)}
+                  onCheckedChange={(checked) =>
+                    dispatch({ type: "flowsSelectionChanged", ids: [e.id], checked: checked === true })
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => selectExchange(e)}
+                  className="flex min-w-0 flex-1 flex-col gap-1 text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <MethodBadge method={e.method} />
+                    <span className={cn("font-mono text-xs font-semibold tabular-nums", httpStatusTone(e.status))}>
+                      {e.status}
+                    </span>
+                    <span className="min-w-0 truncate font-mono text-xs">{e.host}</span>
+                  </div>
+                  <span className="break-all font-mono text-muted-foreground text-xs line-clamp-2">{e.url}</span>
+                  <div className="flex items-center gap-2 text-muted-foreground text-xs tabular-nums">
+                    <span>{formatShortDateTime(e.ts)}</span>
+                    <span>·</span>
+                    <span>{formatBytes(e.resp_len)}</span>
+                    {e.rewritten ? (
+                      <Badge
+                        variant="outline"
+                        className="border-amber-500/30 bg-amber-500/10 px-1.5 py-0 text-[10px] font-medium text-amber-600 dark:text-amber-400"
+                      >
+                        {t("Rewritten")}
+                      </Badge>
+                    ) : null}
+                  </div>
+                </button>
+              </li>
+            ))}
+            {exchanges.length === 0 && (
+              <li className="py-12 text-center text-sm text-muted-foreground">
+                {traffic === null ? t("Loading…") : t("No matching traffic.")}
+              </li>
+            )}
+          </ul>
           {/* History table */}
-          <div className="flex h-[calc(100vh-15rem)] min-h-0 flex-col">
+          <div className="flex h-[calc(100vh-15rem)] min-h-0 flex-col max-md:hidden">
             <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
               <div className="min-h-0 flex-1 overflow-auto">
                 <Table>

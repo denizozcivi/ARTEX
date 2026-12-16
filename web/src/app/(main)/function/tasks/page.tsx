@@ -934,80 +934,97 @@ export default function TasksPage() {
                 {t("No matching tasks.")}
               </div>
             ) : (
-              <Table className="**:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
-                <TableHeader className="[&_tr]:border-t">
-                  <TableRow>
-                    <TableHead className="w-10">
-                      <Checkbox
-                        checked={headerChecked}
-                        onCheckedChange={(checked) => toggleSelectedPage(checked === true)}
-                        aria-label={t("Select all tasks on this page")}
-                      />
-                    </TableHead>
-                    <SortableTaskHead
-                      field="id"
-                      label="ID"
-                      activeField={sortField}
-                      direction={sortDirection}
-                      className="font-mono"
-                      onSort={sortTasksBy}
-                    />
-                    <TableHead>{t("Name")}</TableHead>
-                    <TableHead>{t("Description")}</TableHead>
-                    <TableHead>{t("Goal")}</TableHead>
-                    <SortableTaskHead
-                      field="status"
-                      label={t("Status")}
-                      activeField={sortField}
-                      direction={sortDirection}
-                      onSort={sortTasksBy}
-                    />
-                    <TableHead className="text-center">{t("Goal progress")}</TableHead>
-                    <TableHead className="text-center" title={t("Critical / High / Medium / Low")}>
-                      {t("Findings")} <span className="font-normal text-muted-foreground">{t("C/H/M/L")}</span>
-                    </TableHead>
-                    <TableHead className="text-center">{t("Running workers")}</TableHead>
-                    <SortableTaskHead
-                      field="created"
-                      label={t("Created at")}
-                      activeField={sortField}
-                      direction={sortDirection}
-                      align="right"
-                      onSort={sortTasksBy}
-                    />
-                    <SortableTaskHead
-                      field="duration"
-                      label={t("Duration")}
-                      activeField={sortField}
-                      direction={sortDirection}
-                      align="right"
-                      onSort={sortTasksBy}
-                    />
-                    <TableHead className="text-right">{t("Token")}</TableHead>
-                    <TableHead className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_hsl(var(--border))]">
-                      {t("Actions")}
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
+              <>
+                <ul className="flex flex-col gap-2 px-4 md:hidden">
                   {paginated.map((task) => (
-                    <TaskRow
+                    <TaskCard
                       key={task.id}
                       task={task}
-                      // only running tasks consume nowSec; other rows get 0 — with unchanged props, memo blocks the per-second tick's
-                      // whole-table re-render and only the running rows advance their duration.
                       nowSec={task.status === "running" ? nowSec : 0}
                       onDelete={deleteTask}
                       onControl={controlTask}
-                      onRename={renameTask}
                       onTogglePinned={toggleTaskPinned}
                       onArchive={queueTaskArchive}
                       selected={selectedIds.has(task.id)}
                       onSelectedChange={toggleSelected}
                     />
                   ))}
-                </TableBody>
-              </Table>
+                </ul>
+                <Table className="**:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4 max-md:hidden">
+                  <TableHeader className="[&_tr]:border-t">
+                    <TableRow>
+                      <TableHead className="w-10">
+                        <Checkbox
+                          checked={headerChecked}
+                          onCheckedChange={(checked) => toggleSelectedPage(checked === true)}
+                          aria-label={t("Select all tasks on this page")}
+                        />
+                      </TableHead>
+                      <SortableTaskHead
+                        field="id"
+                        label="ID"
+                        activeField={sortField}
+                        direction={sortDirection}
+                        className="font-mono"
+                        onSort={sortTasksBy}
+                      />
+                      <TableHead>{t("Name")}</TableHead>
+                      <TableHead>{t("Description")}</TableHead>
+                      <TableHead>{t("Goal")}</TableHead>
+                      <SortableTaskHead
+                        field="status"
+                        label={t("Status")}
+                        activeField={sortField}
+                        direction={sortDirection}
+                        onSort={sortTasksBy}
+                      />
+                      <TableHead className="text-center">{t("Goal progress")}</TableHead>
+                      <TableHead className="text-center" title={t("Critical / High / Medium / Low")}>
+                        {t("Findings")} <span className="font-normal text-muted-foreground">{t("C/H/M/L")}</span>
+                      </TableHead>
+                      <TableHead className="text-center">{t("Running workers")}</TableHead>
+                      <SortableTaskHead
+                        field="created"
+                        label={t("Created at")}
+                        activeField={sortField}
+                        direction={sortDirection}
+                        align="right"
+                        onSort={sortTasksBy}
+                      />
+                      <SortableTaskHead
+                        field="duration"
+                        label={t("Duration")}
+                        activeField={sortField}
+                        direction={sortDirection}
+                        align="right"
+                        onSort={sortTasksBy}
+                      />
+                      <TableHead className="text-right">{t("Token")}</TableHead>
+                      <TableHead className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_hsl(var(--border))]">
+                        {t("Actions")}
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {paginated.map((task) => (
+                      <TaskRow
+                        key={task.id}
+                        task={task}
+                        // only running tasks consume nowSec; other rows get 0 — with unchanged props, memo blocks the per-second tick's
+                        // whole-table re-render and only the running rows advance their duration.
+                        nowSec={task.status === "running" ? nowSec : 0}
+                        onDelete={deleteTask}
+                        onControl={controlTask}
+                        onRename={renameTask}
+                        onTogglePinned={toggleTaskPinned}
+                        onArchive={queueTaskArchive}
+                        selected={selectedIds.has(task.id)}
+                        onSelectedChange={toggleSelected}
+                      />
+                    ))}
+                  </TableBody>
+                </Table>
+              </>
             )}
             <TablePagination
               page={page}
@@ -1247,23 +1264,7 @@ const TaskRow = React.memo(function TaskRow({
         )}
       </TableCell>
       <TableCell className="text-center text-xs tabular-nums">
-        {(() => {
-          const f = task.findings;
-          const total = f ? f.critical + f.high + f.medium + f.low : 0;
-          if (!f || total === 0) return <span className="text-muted-foreground">0</span>;
-          const seg = (n: number, cls: string) => <span className={n > 0 ? cls : "text-muted-foreground"}>{n}</span>;
-          return (
-            <span className="whitespace-nowrap font-medium" title={t("Critical / High / Medium / Low")}>
-              {seg(f.critical, "text-rose-600 dark:text-rose-400")}
-              <span className="text-muted-foreground">/</span>
-              {seg(f.high, "text-red-600 dark:text-red-400")}
-              <span className="text-muted-foreground">/</span>
-              {seg(f.medium, "text-amber-600 dark:text-amber-400")}
-              <span className="text-muted-foreground">/</span>
-              {seg(f.low, "text-slate-600 dark:text-slate-400")}
-            </span>
-          );
-        })()}
+        <TaskFindingCounts task={task} />
       </TableCell>
       <TableCell className="text-center text-xs tabular-nums">
         {task.in_flight && task.in_flight > 0 ? (
@@ -1276,15 +1277,7 @@ const TaskRow = React.memo(function TaskRow({
         {fmtDateTime(task.created_unix)}
       </TableCell>
       <TableCell className="whitespace-nowrap text-right text-xs tabular-nums">
-        {(() => {
-          const secs = taskDuration(task, nowSec);
-          if (secs <= 0) return <span className="text-muted-foreground">—</span>;
-          return (
-            <span className={task.status === "running" ? "text-foreground" : "text-muted-foreground"}>
-              {fmtDuration(secs)}
-            </span>
-          );
-        })()}
+        <TaskDurationText task={task} nowSec={nowSec} />
       </TableCell>
       <TableCell
         className="whitespace-nowrap text-right text-xs tabular-nums"
@@ -1330,6 +1323,118 @@ const TaskRow = React.memo(function TaskRow({
         </div>
       </TableCell>
     </TableRow>
+  );
+});
+
+function TaskFindingCounts({ task }: { task: Task }) {
+  const f = task.findings;
+  const total = f ? f.critical + f.high + f.medium + f.low : 0;
+  if (!f || total === 0) return <span className="text-muted-foreground">0</span>;
+  const seg = (n: number, cls: string) => <span className={n > 0 ? cls : "text-muted-foreground"}>{n}</span>;
+  return (
+    <span className="whitespace-nowrap font-medium" title={t("Critical / High / Medium / Low")}>
+      {seg(f.critical, "text-rose-600 dark:text-rose-400")}
+      <span className="text-muted-foreground">/</span>
+      {seg(f.high, "text-red-600 dark:text-red-400")}
+      <span className="text-muted-foreground">/</span>
+      {seg(f.medium, "text-amber-600 dark:text-amber-400")}
+      <span className="text-muted-foreground">/</span>
+      {seg(f.low, "text-slate-600 dark:text-slate-400")}
+    </span>
+  );
+}
+
+function TaskDurationText({ task, nowSec }: { task: Task; nowSec: number }) {
+  const secs = taskDuration(task, nowSec);
+  if (secs <= 0) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className={task.status === "running" ? "text-foreground" : "text-muted-foreground"}>{fmtDuration(secs)}</span>
+  );
+}
+
+// TaskCard is the phone layout of a task row: the table needs ~1400px, so below md each task is a card
+// with the essentials (name, status, goal, progress, findings, duration) and the same row actions.
+const TaskCard = React.memo(function TaskCard({
+  task,
+  nowSec,
+  onDelete,
+  onControl,
+  onTogglePinned,
+  onArchive,
+  selected,
+  onSelectedChange,
+}: {
+  task: Task;
+  nowSec: number;
+  onDelete: (id: string, options: DeleteTaskOptions) => Promise<void>;
+  onControl: (id: string, action: "pause" | "resume") => Promise<void>;
+  onTogglePinned: (task: Task) => Promise<void>;
+  onArchive: (task: Task) => Promise<void>;
+  selected: boolean;
+  onSelectedChange: (id: string, checked: boolean) => void;
+}) {
+  const href = `/function/tasks/detail?id=${encodeURIComponent(task.id)}`;
+  return (
+    <li
+      className="flex flex-col gap-2 rounded-lg border bg-card p-3 data-[state=selected]:bg-muted/50"
+      data-state={selected ? "selected" : undefined}
+    >
+      <div className="flex items-start gap-2">
+        <Checkbox
+          className="mt-0.5"
+          checked={selected}
+          onCheckedChange={(checked) => onSelectedChange(task.id, checked === true)}
+          aria-label={t("Select task {id}", { id: task.id })}
+        />
+        <Link href={href} className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-medium text-sm">{[task.name, task.description, task.id].find(Boolean)}</span>
+            {task.active && <StarIcon className="size-3.5 shrink-0 fill-amber-400 text-amber-400" />}
+            {taskIsPinned(task) && <PinIcon className="size-3.5 shrink-0 text-primary" aria-label={t("Pinned")} />}
+          </div>
+          <code className="font-mono text-muted-foreground text-xs">{task.id}</code>
+        </Link>
+        <StatusBadge domain="task" value={task.status} dot />
+      </div>
+      {task.goal && (
+        <Link href={href} className="line-clamp-2 text-muted-foreground text-xs">
+          {task.goal}
+        </Link>
+      )}
+      <dl className="grid grid-cols-3 gap-2 text-xs tabular-nums">
+        <div>
+          <dt className="text-muted-foreground">{t("Goal progress")}</dt>
+          <dd>
+            {typeof task.goals_total === "number" && task.goals_total > 0
+              ? `${task.goals_met}/${task.goals_total}`
+              : "—"}
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">{t("Findings")}</dt>
+          <dd>
+            <TaskFindingCounts task={task} />
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground">{t("Duration")}</dt>
+          <dd>
+            <TaskDurationText task={task} nowSec={nowSec} />
+          </dd>
+        </div>
+      </dl>
+      <div className="-mb-1 flex items-center justify-end gap-0.5 border-t pt-1">
+        <Button size="icon" variant="ghost" asChild aria-label={t("View task details")}>
+          <Link href={href}>
+            <EyeIcon />
+          </Link>
+        </Button>
+        <TaskControlButton task={task} onControl={onControl} />
+        <TaskPinAction task={task} onTogglePinned={onTogglePinned} />
+        <TaskArchiveAction task={task} onArchive={onArchive} />
+        <DeleteTaskDialog task={task} onDelete={onDelete} />
+      </div>
+    </li>
   );
 });
 

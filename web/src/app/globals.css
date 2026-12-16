@@ -293,3 +293,17 @@ html {
 :root:not(.dark) .react-flow {
   color-scheme: light;
 }
+
+/*
+ * Height of the mobile bottom nav (mobile-bottom-nav.tsx), safe area included.
+ * Full-height panes subtract it; it is 0 where the nav is hidden (md and up).
+ */
+:root {
+  --mobile-nav-h: calc(3.5rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 768px) {
+  :root {
+    --mobile-nav-h: 0px;
+  }
+}
